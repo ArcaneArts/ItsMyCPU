@@ -30,17 +30,22 @@ final class MonitorStore: ObservableObject {
     }
     @Published var search = "" { didSet { invalidateRowsCache() } }
     @Published var selectedID: Identity?
-    @Published var sortKey: ProcessSortKey = .cpu { didSet { invalidateRowsCache() } }
+    // Average is the default sort because it remains stable while a process has a
+    // short burst of activity. The instantaneous CPU column is still available.
+    @Published var sortKey: ProcessSortKey = .average { didSet { invalidateRowsCache() } }
     @Published var sortAscending = false { didSet { invalidateRowsCache() } }
+    @Published var freezeList = false
     @Published var windowShown = false
     @Published var showLoginPrompt = false
     @Published var loginAtLaunch = false
     @Published var pendingService: Service?
     @Published var showDisableConfirmation = false
     @Published var message: String?
+    @Published private(set) var automationReport = AutomationReport()
 
     let sampler: SamplerBox
     let governor: Governor
+    private let automationEngine: AutomationEngine
     var onStatusChange: (() -> Void)?
 
     private var sampleTask: Task<Void, Never>?
@@ -56,9 +61,10 @@ final class MonitorStore: ObservableObject {
     private let settingsKey = "ItsMyCPU.settings.v1"
     private let askedLoginKey = "ItsMyCPU.loginConsentShown.v1"
 
-    init(sampler: SamplerBox = SamplerBox(), governor: Governor = Governor()) {
+    init(sampler: SamplerBox = SamplerBox(), governor: Governor = Governor(), automationEngine: AutomationEngine = AutomationEngine()) {
         self.sampler = sampler
         self.governor = governor
+        self.automationEngine = automationEngine
         self.settings = Self.loadSettings()
         normalizeThresholds()
         self.askedLogin = UserDefaults.standard.bool(forKey: askedLoginKey)
@@ -177,17 +183,21 @@ final class MonitorStore: ObservableObject {
 
     func readAndApply() async {
         let includeProcesses = forceFullSample || windowShown ||
-            (settings.mode != .off && !settings.paths.isEmpty) || !report.applied.isEmpty
+            (settings.mode != .off && !settings.paths.isEmpty) || !report.applied.isEmpty ||
+            !settings.automationRules.isEmpty
         do {
             let sample = try await sampler.read(includeProcesses: includeProcesses)
             guard !Task.isCancelled else { return }
             forceFullSample = false
             busy = sample.busy
-            if includeProcesses {
+            // Freezing only affects presentation. Sampling and automation continue
+            // to receive fresh process rows in the background.
+            if includeProcesses && !freezeList {
                 rows = sample.rows
                 rowsRevision &+= 1
                 invalidateRowsCache()
             }
+            automationReport = automationEngine.update(rows: sample.rows, rules: settings.automationRules)
             report = await governor.update(sample, settings: settings)
             guard !Task.isCancelled else { return }
             lastError = report.errors.last
@@ -318,6 +328,38 @@ final class MonitorStore: ObservableObject {
         settings.low = min(settings.high - 1, max(0, value))
     }
 
+    func addAutomationRule(_ rule: AutomationRule) {
+        settings.automationRules.append(rule)
+    }
+
+    func removeAutomationRule(_ rule: AutomationRule) {
+        settings.automationRules.removeAll { $0.id == rule.id }
+    }
+
+    func setAutomationRuleEnabled(_ rule: AutomationRule, enabled: Bool) {
+        guard let index = settings.automationRules.firstIndex(where: { $0.id == rule.id }) else { return }
+        settings.automationRules[index].enabled = enabled
+    }
+
+    func exportConfigurationData() -> Data? {
+        try? ConfigurationExportService.export(settings: settings)
+    }
+
+    func importConfigurationData(_ data: Data) {
+        do {
+            let configuration = try ConfigurationExportService.import(data: data)
+            var imported = configuration.settings
+            imported.paths = configuration.savedExecutablePaths
+            imported.automationRules = configuration.automationRules
+            settings = imported
+            message = "Configuration imported."
+        } catch {
+            let text = "Configuration import failed: \(error.localizedDescription)"
+            lastError = text
+            recordErrors([text])
+        }
+    }
+
     func clearErrors() {
         durableErrors.removeAll()
         lastError = nil
@@ -445,9 +487,11 @@ final class ItsMyCPUApplication: NSObject, NSApplicationDelegate {
 
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
-        button.title = store?.statusText ?? "ItsMyCPU"
+        // Keep the menu-bar item icon-only. Status text remains in the tooltip and
+        // right-click menu, so the item does not consume menu-bar space.
+        button.title = ""
         button.image = NSImage(systemSymbolName: store?.statusSymbolName ?? "chart.line.uptrend.xyaxis", accessibilityDescription: "ItsMyCPU")
-        button.imagePosition = .imageLeading
+        button.imagePosition = .imageOnly
         button.toolTip = "ItsMyCPU · process monitor"
     }
 }

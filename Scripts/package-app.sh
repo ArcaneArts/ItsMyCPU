@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 CONFIG=${CONFIGURATION:-release}
-VERSION=${VERSION:-0.1.0}
+VERSION=${VERSION:-0.2.0}
 BUILD_NUMBER=${BUILD_NUMBER:-1}
 JOBS=${SWIFT_BUILD_JOBS:-2}
 APP_NAME=ItsMyCPU

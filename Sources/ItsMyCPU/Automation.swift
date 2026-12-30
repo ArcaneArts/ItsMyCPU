@@ -85,9 +85,9 @@ struct SystemRuleExecutor: RuleExecutor {
             guard status == 0 else {
                 let code = errno
                 if code == EPERM {
-                    throw AutomationExecutorError.permissionDenied("terminate (request.row.id.pid)")
+                    throw AutomationExecutorError.permissionDenied("Unable to terminate process \(request.row.id.pid)")
                 }
-                throw AutomationExecutorError.systemError("Unable to terminate process (request.row.id.pid) (errno (code))")
+                throw AutomationExecutorError.systemError("Unable to terminate process \(request.row.id.pid) (errno \(code))")
             }
         case .restartLaunchd:
             guard let target = request.rule.launchdTarget, Self.validLaunchdTarget(target, uid: currentUID) else {
@@ -116,7 +116,7 @@ struct SystemRuleExecutor: RuleExecutor {
 
     private static func commandFailure(_ operation: String, _ result: GovernorCommandResult) -> String {
         let detail = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-        return detail.isEmpty ? "(operation) exited with status (result.status)" : "(operation) failed: (detail)"
+        return detail.isEmpty ? "\(operation) exited with status \(result.status)" : "\(operation) failed: \(detail)"
     }
 
     private static func readCurrentUID() -> UInt32 {
@@ -227,7 +227,7 @@ final class AutomationEngine: @unchecked Sendable {
                 // This is deliberately immediately before executor invocation. The
                 // executor repeats the check for the production path as defense in depth.
                 guard currentChecker(row.id) else {
-                    let message = "Automation (rule.id) skipped because process identity is no longer current"
+                    let message = "Automation \(rule.id) skipped because process identity is no longer current"
                     report.errors.append(message)
                     state.retryAfter = timestamp + retryDelay(for: rule)
                     state.lastError = message
@@ -244,7 +244,7 @@ final class AutomationEngine: @unchecked Sendable {
                     report.actions.append(AutomationActionRecord(ruleID: rule.id, identity: row.id, action: rule.action))
                     report.states[rule.id] = rule.cooldownSeconds > 0 ? .coolingDown(remaining: rule.cooldownSeconds) : .ready
                 } catch {
-                    let message = "Automation (rule.id) (rule.action.rawValue) failed for (row.id.path): (error.localizedDescription)"
+                    let message = "Automation \(rule.id) \(rule.action.rawValue) failed for \(row.id.path): \(error.localizedDescription)"
                     report.errors.append(message)
                     state.retryAfter = timestamp + retryDelay(for: rule)
                     state.lastError = message

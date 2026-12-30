@@ -56,7 +56,9 @@ struct Sampler {
     private var previousHostTicks: [UInt32]?
     private var previousHostTime: TimeInterval?
     private var processHistory: [Identity: ProcessHistory] = [:]
-    private let rollingWindow = 5
+    // Samples arrive about every 2.5 seconds. Keep roughly a minute of history so
+    // the Average column and its default sort do not reorder on every short burst.
+    private let rollingWindow = 24
 
     init() { hostPort = HostPort() }
 
