@@ -29,6 +29,7 @@ private struct ParsedProcess {
     let cpuTime: Double?
     let psCPU: Double
     let start: String
+    let residentBytes: UInt64?
     var path: String
 
     var identity: Identity {
@@ -67,7 +68,7 @@ struct Sampler {
 
         let output = try Self.run(
             "/bin/ps",
-            ["-Aww", "-o", "pid=,uid=,ruid=,ppid=,nice=,state=,time=,pcpu=,lstart=,comm="],
+            ["-Aww", "-o", "pid=,uid=,ruid=,ppid=,nice=,state=,time=,pcpu=,lstart=,rss=,comm="],
             environment: ["LC_ALL": "C"]
         )
         guard output.status == 0 else {
@@ -120,7 +121,8 @@ struct Sampler {
                 system: system,
                 important: important,
                 summary: Self.summary(for: name, path: process.path),
-                eligible: eligible
+                eligible: eligible,
+                residentBytes: process.residentBytes
             ))
         }
 
@@ -243,14 +245,15 @@ struct Sampler {
     }
 
     private static func parseProcessLine(_ line: Substring) -> ParsedProcess? {
-        let fields = line.split(maxSplits: 13, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
-        guard fields.count >= 14,
+        let fields = line.split(maxSplits: 14, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+        guard fields.count >= 15,
               let pid = Int32(fields[0]),
               let uid = UInt32(fields[1]),
               let realUID = UInt32(fields[2]),
               let parentPID = Int32(fields[3]) else { return nil }
         let start = fields[8...12].joined(separator: " ")
-        let path = fields[13].trimmingCharacters(in: .whitespacesAndNewlines)
+        let residentBytes = UInt64(fields[13]).map { $0 * 1024 }
+        let path = fields[14].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return nil }
         return ParsedProcess(
             pid: pid,
@@ -261,6 +264,7 @@ struct Sampler {
             cpuTime: parseCPUTime(String(fields[6])),
             psCPU: Double(fields[7].replacingOccurrences(of: ",", with: ".")) ?? 0,
             start: start,
+            residentBytes: residentBytes,
             path: path
         )
     }
